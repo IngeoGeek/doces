@@ -32,11 +32,6 @@ async function parse14(file){
  if(!area||Array.from({length:140},(_,i)=>keys[i+1]).some(v=>!v))throw Error('No se pudieron leer las 140 claves. Utilice la versión original del simulacro 14, sin escanear ni imprimir de nuevo.');
  return {area,keys,pages,guide}
 }
-async function open14(el){
- let file=el.files[0];if(!file)return;
- toast('Revisando el cuadernillo en este dispositivo…');
- try{let data=await parse14(file);if(pdf)URL.revokeObjectURL(pdf.url);pdf={...data,url:URL.createObjectURL(file)};st.sheets??={};st.sheets[pdf.area]??={ans:{},i:1,left:18000};sheetRun();toast('Se reconocieron las 140 claves del PDF.')}catch(e){dialog('<h2>Revisar el archivo</h2><p>'+esc(e.message)+'</p>'+btn('Cerrar','closeDlg()'))}el.value=''
-}
 function sheetRun(){let x=st.sheets[pdf.area];if(!x.end)x.since=Date.now();save();nav('sheet')}
 function sheetPause(){if(route!=='sheet'||!pdf)return;let x=st.sheets[pdf.area];if(x.since){x.left=Math.max(0,x.left-sec(x));x.since=0;save()}}
 function sheetGo(i){let x=st.sheets[pdf.area];x.i=Math.max(1,Math.min(140,i));save();sheetPanel()}
@@ -50,7 +45,6 @@ function sheetPanel(){
  $('#marks').innerHTML='<div class="stack"><div class="between"><b>'+n+' / 140 marcadas</b><b id="pdfclock">'+clock(Math.max(0,x.left-sec(x)))+'</b></div>'+meter(n/1.4)+'<div class="between">'+btn('','sheetGo('+(i-1)+')','back','secondary')+'<h3>Pregunta '+i+'</h3>'+btn('','sheetGo('+(i+1)+')','arrow','secondary')+'</div><div class="center">'+['A','B','C'].map(v=>btn(v,"sheetAnswer('"+v+"')",'',x.ans[i]===v?'':'secondary')).join('')+'</div><a href="'+pdf.url+'#page='+(pg||4)+'" target="_blank" rel="noopener">Abrir PDF '+(pg?'· pág. '+pg:'en otra pestaña')+' ↗</a>'+(x.end?'<div class="note"><b>'+all.filter(ok).length+' aciertos de 140</b><p>Clave de la pregunta '+i+' · '+pdf.keys[i]+'</p><a target="_blank" rel="noopener" href="'+pdf.url+'#page='+pdf.guide[i]+'">Justificación · pág. '+pdf.guide[i]+' ↗</a></div>'+areasFor(pdf).map((k,j)=>'<div class="between sub">'+modules[k][0]+' <b>'+all.slice([0,48,60,72,114][j],[48,60,72,114,140][j]).filter(ok).length+'/'+modules[k][2]+'</b></div>').join(''):btn('Calificar hoja','confirm14()'))+'<details open><summary>Hoja de respuestas</summary><div class="palette">'+all.map(k=>'<button class="'+(k===i?'flag ':'')+(x.end?(ok(k)?'success':'wrong'):x.ans[k]?'success':'')+'" onclick="sheetGo('+k+')">'+k+'</button>').join('')+'</div></details>'+btn('Reiniciar hoja','sheetReset()','repeat','secondary')+'</div>'
 }
 function confirm14(){dialog('<h2>¿Calificar el cuadernillo?</h2><p>Las preguntas sin responder no suman. Podrá revisar las justificaciones en su PDF.</p>'+btn('Calificar','sheetEnd()')+btn('Volver','closeDlg()','','secondary'))}
-function pdfEntry(){return '<div class="card stack top"><div class="row">'+box('p')+'<h3>Mis PDF del Profe Curioso</h3></div><p>Abra su copia del simulacro 14 de Ciencias o Matemáticas para responder y calificar aquí. El PDF se procesa en su dispositivo. Guardamos sus marcas por área. Para volver, seleccione el mismo archivo.</p><input hidden type="file" accept=".pdf" id="pdfFile" onchange="open14(this)"><div class="tabs">'+btn('Elegir mi PDF',"document.getElementById('pdfFile').click()",'p','secondary')+(pdf?btn('Volver a mi hoja','sheetRun()','arrow'):'')+'</div></div>'}
 addEventListener('pagehide',sheetPause);
 addEventListener('pageshow',()=>{if(route==='sheet'&&pdf)sheetRun()});
 setInterval(()=>{if(route!=='sheet'||!pdf)return;let x=st.sheets[pdf.area];if(x.end||!x.since)return;let n=x.left-sec(x);if(n<=0)sheetEnd();else if($('#pdfclock'))$('#pdfclock').textContent=clock(n)},500);
