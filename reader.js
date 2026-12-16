@@ -66,66 +66,121 @@ const bookName=k=>'Simulacro '+k.slice(0,-1)+' · '+(k.endsWith('m')?'Matemátic
 const booksKey=k=>'libro-'+k;
 function booksState(k){return st.sheets?.[booksKey(k)]}
 function replaceBook(k,v){st.sheets??={};st.sheets[booksKey(k)]=v;save()}
-function dropCache(k){let a=bookCache[k];if(a){URL.revokeObjectURL(a.url);if(a.cartoon)URL.revokeObjectURL(a.cartoon);delete bookCache[k]}}
-async function importBooks(input){
- let chosen=Array.from(input.files);input.value='';if(!chosen.length)return;
- const good=[],messages=[];let v14=null;
- dialog('<h2>Leyendo sus PDF</h2><p id="readprogress">El análisis se realiza en este navegador.</p>');
- for(const f of chosen){
-  try{
-   if($('#readprogress'))$('#readprogress').textContent='Comprobando '+f.name;
-   if(!f.size||f.size>8000000)throw Error('Utilice el archivo PDF original de la prueba.');
-   const book=await readBook(f);
-   if(!book){
-    if(chosen.length>1)throw Error('Abra los simulacros 14 de uno en uno. Use las copias legibles para 8 y 13.');
-    let data;try{data=await parse14(f)}catch{throw Error('Esta copia no coincide con las versiones compatibles. Para el 8 elija PRUEBA CIENCIAS NATURALES.pdf o PRUEBAS MATEMATICAS.pdf, sin contraseña. Para el 13 elija el original de Ciencias de 126 páginas.')}
-    v14={...data,url:URL.createObjectURL(f)};continue
-   }
-   const k=book.code;dropCache(k);bookCache[k]=book;
-   try{await bookStore('put',k,f);st.installed??={};st.installed[k]=true;save()}catch{messages.push('Sin espacio local para conservar '+bookName(k)+'. Se puede utilizar durante esta visita.')}
-   if(!good.includes(k))good.push(k)
-  }catch(e){messages.push(f.name+' · '+e.message)}
+
+const catalog={'14c':140,'14m':140,'13c':140,'8c':46,'8m':46};
+const specializedName='Banco de preguntas especializadas';
+const localPackage='banco-especializado-v3';
+const embedded=typeof privateBooks!=='undefined';
+const groupsOf=k=>[...new Set(bookCache[k].questions.map(q=>q.topic))];
+function buildCollection(section){
+ const cache={};
+ if(!section||!Array.isArray(section.preguntas)||section.preguntas.length!==512)throw Error('El banco debe contener los cinco simulacros.');
+ const resources=section.recursos||{};
+ function figure(id){
+  if(!id)return '';
+  const v=resources[id];
+  if(typeof v!=='string'||!/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+=*$/.test(v))throw Error('Imagen incompatible.');
+  return v
  }
- closeDlg();$('#modal').innerHTML='';
- if(v14){if(pdf)URL.revokeObjectURL(pdf.url);pdf=v14;st.sheets??={};st.sheets[pdf.area]??={ans:{},i:1,left:18000};sheetRun();return}
- nav('exam');
- if(messages.length)dialog('<h2>Resultado de la importación</h2><p>'+good.length+' cuadernillos disponibles en esta sesión.</p>'+messages.map(m=>'<p>'+esc(m)+'</p>').join('')+btn('Cerrar','closeDlg()'));
- else if(good.length===1)openBook(good[0]);
- else toast('Se incorporaron '+good.reduce((n,k)=>n+bookCache[k].questions.length,0)+' preguntas a sus simulacros.')
+ for(let [code,n] of Object.entries(catalog)){
+  const all=section.preguntas.filter(q=>q.id_simulacro===code).sort((a,b)=>a.numero-b.numero);
+  if(all.length!==n)throw Error('Cantidad incorrecta de preguntas.');
+  let questions=all.map((q,i)=>{
+   let options=['A','B','C'].map(l=>q.opciones?.[l]);
+   if(q.numero!==i+1||!['A','B','C'].includes(q.respuesta_correcta)||!Number.isInteger(q.situacion_numero)||q.situacion_numero<1||![q.tema,q.pregunta,q.situacion,q.justificacion,...options].every(v=>typeof v==='string'&&v.trim())||q.texto_respuesta!==q.opciones[q.respuesta_correcta])throw Error('Contenido inconsistente en '+code+' pregunta '+(i+1));
+   return {num:i+1,topic:q.tema,group:q.situacion_numero-1,caseText:q.situacion,ask:q.pregunta,opts:options,key:q.respuesta_correcta,why:q.justificacion,note:(q.comentario||q.competencia||'').replace('El PDF deja inconclusa','El original deja inconclusa'),pic:figure(q.imagen),solutionPic:figure(q.imagen_justificacion),ready:true}
+  });
+  if(new Set(questions.map(q=>q.topic)).size!==(n===140?41:10))throw Error('Revise las situaciones de la prueba '+code);
+  cache[code]={code,questions}
+ }
+ return cache
+}
+function migrateSheets(){
+ let changed=false;
+ for(const a of ['c','m']){
+  let x=st.sheets?.[a],id=booksKey('14'+a);
+  if(!x||st.sheets[id]||!bookCache['14'+a])continue;
+  let left=Math.min(18000,Math.max(0,x.left??18000)),ans=x.ans||{};
+  st.sheets[id]={mode:'test',ans,flags:{},i:Math.max(1,Math.min(140,x.i||1)),left,spent:18000-left,end:!!x.end,since:0,score:bookCache['14'+a].questions.filter(q=>q.key===ans[q.num]).length,date:x.end?'Intento anterior':''};changed=true;
+ }
+ if(changed)save();
+}
+function attachCollection(c){
+ Object.assign(bookCache,c);migrateSheets()
+}
+async function loadCollection(){
+ try{
+  if(embedded){attachCollection(buildCollection(privateBooks));return}
+  let data=await bookStore('get',localPackage);if(data)attachCollection(buildCollection(data));
+ }catch(e){console.warn('Banco local no disponible.')}
+ if(route==='exam')render();
+}
+async function importCollection(el){
+ let f=el.files[0];el.value='';if(!f)return;
+ try{
+  if(f.size>24000000)throw Error('El archivo excede el tamaño admitido.');
+  let section=JSON.parse(await f.text())[specializedName],c=buildCollection(section);
+  let kept=true;try{await bookStore('put',localPackage,section)}catch{kept=false}
+  attachCollection(c);nav('exam');toast(kept?'5 simulacros disponibles · 512 preguntas':'Cinco pruebas activas durante esta visita. No hay espacio para guardarlas.');
+ }catch(e){toast('Revise el JSON del banco. '+e.message.slice(0,110))}
 }
 function libraryBooks(){
- return '<section class="card stack top"><div class="row">'+box('p')+'<div><h2>Mis simulacros</h2><small>El Profe Curioso · David Tuirán</small></div></div><p>Incorpore sus PDF originales una sola vez en este navegador. Las preguntas y las justificaciones se leen aquí, sin enviar los archivos a internet.</p><input hidden type="file" multiple accept=".pdf,application/pdf" id="pdfFile" onchange="importBooks(this)"><div class="tabs">'+btn('Importar mis PDF',"document.getElementById('pdfFile').click()",'download')+(pdf?btn('Volver al 14','sheetRun()','arrow','secondary'):'')+'</div><div class="bcards">'+['13c','8c','8m'].map(k=>{
- let has=st.installed?.[k]||bookCache[k],x=booksState(k),n=layouts[k].refs.length,count=x?Object.keys(x.ans).length:0;
- return '<article class="bitem"><div class="between">'+box(k.at(-1))+pill(x?.end?x.score+' / '+n+' aciertos':has?(count?count+' / '+n:'Disponible'):'Requiere PDF')+'</div><div><small>Simulacro '+k.slice(0,-1)+'</small><h3>'+modules[k.at(-1)][0]+'</h3></div><div><small>'+n+' preguntas · '+(n===46?'2':'5')+' horas</small>'+meter(100*count/n)+'</div>'+btn(has?(x?.end?'Ver resultado':count?'Continuar':'Abrir prueba'):'Elegir PDF',has?"openBook('"+k+"')":"document.getElementById('pdfFile').click()",has?'arrow':'p','secondary')+'</article>'
- }).join('')+'</div><details><summary>PDF compatibles y privacidad</summary><p class="sub">Para el 8 use las dos pruebas de 27 páginas sin contraseña. Para el 13 use Ciencias de 126 páginas. El 14 conserva su hoja de calificación y se abre de uno en uno. Los documentos escaneados, impresos de nuevo o cifrados no se reconocen. La importación se guarda por navegador en este dispositivo y no se incluye en la copia JSON.</p></details></section>'
+ let ready=Object.keys(catalog).filter(k=>bookCache[k]||st.installed?.[k]).length;
+ let ordered=Object.keys(catalog).sort((a,b)=>Number(b.startsWith('14'))-Number(a.startsWith('14'))||Number(b.endsWith(st.area))-Number(a.endsWith(st.area)));
+ const picker=embedded?'':'<input id="bundle" hidden type="file" accept=".json,application/json" onchange="importCollection(this)">';
+ let action=embedded?'':btn('Activar banco con JSON',"document.getElementById('bundle').click()",'download',ready===5?'secondary':'');
+ let intro=ready===5?'<p>Elija una prueba y responda aquí. Puede recibir la explicación en cada pregunta o ver la calificación completa al terminar.</p>':'<p>Active los cinco simulacros en este navegador con su archivo Banco_preguntas_Doces.json. Sus respuestas y explicaciones quedan guardadas en el dispositivo.</p>'+action;
+ return '<section id="special" class="card stack top"><div class="between wrap"><div class="row">'+box('test')+'<div><h2>Mis simulacros</h2><small>Banco de preguntas especializadas</small></div></div>'+pill(ready===5?'512 preguntas':ready+' de 5 disponibles','ok')+'</div>'+picker+intro+'<div class="bcards">'+ordered.map(k=>{
+ let x=booksState(k),n=catalog[k],count=x?Object.keys(x.ans).length:0,active=bookCache[k]||st.installed?.[k];
+ return '<article class="bitem"><div class="between">'+box(k.at(-1))+pill(x?.end?x.score+' / '+n+' aciertos':active?(count?count+' / '+n:'Disponible'):'Sin activar')+'</div><div><h3>Simulacro '+k.slice(0,-1)+'</h3><span class="sub">'+modules[k.at(-1)][0]+'</span></div><div><small>'+n+' preguntas · '+(n===46?'2':'5')+' horas</small>'+meter(100*count/n)+'</div>'+btn(active?(x?.end?'Ver resultado':x?'Continuar':'Abrir prueba'):'Activar',active?"openBook('"+k+"')":"document.getElementById('bundle').click()",active?'arrow':'download',k.startsWith('14')?'':'secondary')+'</article>'
+ }).join('')+'</div>'+(ready===5&&!embedded?'<details><summary>Administrar banco local</summary><p>El banco se conserva en este navegador. Puede cargar una copia actualizada sin perder sus respuestas.</p>'+action+'</details>':'')+'</section>'
 }
 async function openBook(k){
  try{
  if(!bookCache[k]){let f=await bookStore('get',k);if(!f)throw Error();let book=await readBook(f);if(book?.code!==k)throw Error();bookCache[k]=book}
- }catch{if(st.installed)delete st.installed[k];save();render();return toast('Vuelva a elegir el PDF original para recuperar el contenido.')}
+ }catch{if(st.installed)delete st.installed[k];save();render();return toast('Active este dispositivo con su banco JSON.')}
  currentBook=k;reviewMode='';nav('bookStart')
 }
+function showIllustration(pic,caption){
+ if(!pic)return '';
+ return '<figure class="bookFig"><button class="magnify" aria-label="Ampliar imagen" onclick="expandImage(this)"><img class="cartoon" alt="'+esc(caption)+'" src="'+pic+'"></button><figcaption>'+esc(caption)+' · Toque para ampliar</figcaption></figure>'
+}
+function expandImage(b){
+ const pic=b.querySelector('img');dialog('<div class="zoomFigure"><img src="'+pic.src+'" alt="'+esc(pic.alt)+'"></div>'+btn('Cerrar','closeDlg()'));$('#modal').classList.add('zoomModal');$('#modal').addEventListener('close',()=>$('#modal').classList.remove('zoomModal'),{once:true})
+}
+function tableMarkup(h,rs){
+ return '<div class="tableWrap"><table><thead><tr>'+h.map(s=>'<th>'+esc(s)+'</th>').join('')+'</tr></thead><tbody>'+rs.map(row=>'<tr>'+row.map((s,i)=>i?'<td>'+esc(s)+'</td>':'<th>'+esc(s)+'</th>').join('')+'</tr>').join('')+'</tbody></table></div>'
+}
+function tables14(s){
+ return s.replace(/Sede Familias inscritas Sesión 1 Sesión 2 Sesión 3 ((?:A|B|C|Total) [\d ]+ B [\d ]+ C [\d ]+ Total [\d ]+)/,(_,t)=>tableMarkup(['Sede','Inscritas','S1','S2','S3'],t.trim().split(/ (?=[ABC]|Total)/).map(r=>r.split(' '))))
+ .replace(/Candidato Rendimiento académico Asistencia \(%\) (Ana \d+ \d+ Bruno \d+ \d+ Carla \d+ \d+ Dairo \d+ \d+)/,(_,t)=>tableMarkup(['Candidato','Rendimiento','Asistencia (%)'],t.split(/ (?=[A-Z])/).map(r=>r.split(' '))))
+ .replace(/Exposición Protocolo A Protocolo B (Sombra [\d/]+ [\d/]+ Sol [\d/]+ [\d/]+ Total [\d/]+ [\d/]+)/,(_,t)=>tableMarkup(['Exposición','Protocolo A','Protocolo B'],t.split(/ (?=[A-Z])/).map(r=>r.split(' '))))
+ .replace(/Candidato Promedio simple Ponderación 70-30 (Ana [\d, ]+Bruno [\d, ]+Carla [\d, ]+Dairo [\d, ]+)/,(_,t)=>tableMarkup(['Candidato','Promedio','70 / 30'],t.trim().split(/ (?=[A-Z])/).map(r=>r.split(' '))))
+ .replace(/Candidato Puesto en Puesto en asistencia Suma rendimiento (Ana [\d ]+Bruno [\d ]+Carla [\d ]+Dairo [\d ]+)/,(_,t)=>tableMarkup(['Candidato','Rend.','Asist.','Suma'],t.trim().split(/ (?=[A-Z])/).map(r=>r.split(' '))))
+}
+
+
+
 function bookStart(){
  let k=currentBook,x=booksState(k),n=bookCache[k].questions.length;
- let h='<div class="prose stack">'+go('Mis simulacros','exam','back','plain')+'<div class="card stack"><div class="row">'+box(k.at(-1))+'<div><small>El Profe Curioso · '+n+' preguntas</small><h2>'+bookName(k)+'</h2></div></div>';
+ let h='<div class="prose stack">'+go('Mis simulacros','exam','back','plain')+'<div class="card stack"><div class="row">'+box(k.at(-1))+'<div><small>Banco especializado · '+n+' preguntas</small><h2>'+bookName(k)+'</h2></div></div>';
  if(x?.end)h+=bookSummary(k,x);
  else if(x)h+='<div class="note">'+Object.keys(x.ans).length+' de '+n+' respondidas · '+(x.mode==='test'?clock(x.left)+' restantes':'Corrección inmediata')+'</div>'+btn('Reanudar','launchBook()','play');
- else h+='<h3>Elija cómo responder</h3>'+row('target','Práctica con retroalimentación','Después de cada respuesta verá la clave, una orientación y la justificación del PDF. Sin límite de tiempo.',"newBook('study')")+row('time','Simulacro cronometrado',(n===46?'2':'5')+' horas · Puede cambiar respuestas hasta entregar. La corrección se muestra al final.',"newBook('test')");
- return h+'<details><summary>Contenido · '+notebook[k].groups.length+' situaciones</summary><div class="stack">'+notebook[k].groups.map((name,i)=>{let q=bookCache[k].questions.filter(a=>a.group===i);return '<div class="between sub"><b>'+q[0].num+'–'+q.at(-1).num+'</b><span>'+esc(name)+'</span></div>'}).join('')+'</div></details><div class="tabs"><a href="'+bookCache[k].url+'" target="_blank" rel="noopener">Abrir mi PDF ↗</a>'+(x?btn('Nuevo intento','resetBook()','repeat','secondary'):'')+btn('Quitar PDF','removeBook()','','plain')+'</div></div></div>'
+ else h+='<h3>Elija cómo responder</h3>'+row('target','Práctica con retroalimentación','Después de cada respuesta verá la clave, una orientación y la justificación de la respuesta. Sin límite de tiempo.',"newBook('study')")+row('time','Simulacro cronometrado',(n===46?'2':'5')+' horas · Puede cambiar respuestas hasta entregar. La corrección se muestra al final.',"newBook('test')");
+ return h+'<details><summary>Contenido · '+groupsOf(k).length+' situaciones</summary><div class="stack">'+groupsOf(k).map((name,i)=>{let q=bookCache[k].questions.filter(a=>a.group===i);return '<div class="between sub"><b>'+q[0].num+'–'+q.at(-1).num+'</b><span>'+esc(name)+'</span></div>'}).join('')+'</div></details><div class="tabs">'+(x?btn('Nuevo intento','resetBook()','repeat','secondary'):'')+'</div></div></div>'
 }
 function bookSummary(k,x){
  let data=bookCache[k].questions,n=data.length,a=data.filter(q=>q.key===x.ans[q.num]).length,marked=Object.keys(x.ans).length;
- let components=k==='13c'?['p','l','q','c','s'].map((m,j)=>[modules[m][0],data.slice([0,48,60,72,114][j],[48,60,72,114,140][j])]):notebook[k].groups.map((g,j)=>[g,data.filter(q=>q.group===j)]);
+ let components=n===140?['p','l','q',k.at(-1),'s'].map((m,j)=>[modules[m][0],data.slice([0,48,60,72,114][j],[48,60,72,114,140][j])]):groupsOf(k).map((g,j)=>[g,data.filter(q=>q.group===j)]);
  return '<div class="between"><div><div class="eyebrow">Resultado · '+esc(x.date)+'</div><h2>'+a+' de '+n+' aciertos</h2><p>'+(marked-a)+' errores · '+(n-marked)+' omitidas</p><small>Tiempo activo · '+clock(x.spent)+'</small></div><div class="ring" style="--pct:'+a/n*100+'%"><div><b>'+fmt(a*100/n).replace(/(,\\d)\\d+/,'$1')+' %</b></div></div></div><div class="tabs">'+btn('Revisar todas',"beginReview('all')",'test')+(n>a?btn('Ver fallos y omitidas',"beginReview('miss')",'repeat','secondary'):'')+(Object.values(x.flags).some(Boolean)?btn('Marcadas',"beginReview('flag')",'flag','secondary'):'')+'</div><small>Porcentaje de aciertos sobre el total de preguntas. Puntaje de práctica sin ponderación oficial.</small>'+trapReport(k,x)+components.map(([label,list])=>{let right=list.filter(q=>x.ans[q.num]===q.key).length;return '<div><div class="between sub"><span>'+esc(label)+'</span><b>'+right+'/'+list.length+'</b></div>'+meter(right/list.length*100)+'</div>'}).join('')
 }
 function newBook(mode){
- const k=currentBook;replaceBook(k,{mode,ans:{},flags:{},i:1,left:k==='13c'?18000:7200,spent:0,end:false,since:0});launchBook()
+ const k=currentBook;replaceBook(k,{mode,ans:{},flags:{},i:1,left:catalog[k]===140?18000:7200,spent:0,end:false,since:0});launchBook()
 }
 function launchBook(){let x=booksState(currentBook);reviewMode='';if(!x.end)x.since=Date.now();save();nav('bookQuiz')}
 function beginReview(mode){reviewMode=mode;let x=booksState(currentBook);x.i=filteredBook()[0].num;nav('bookQuiz')}
 function filteredBook(){let r=booksState(currentBook);return bookCache[currentBook].questions.filter(q=>reviewMode==='miss'?r.ans[q.num]!==q.key:reviewMode==='flag'?r.flags[q.num]:true)}
 function resetBook(){dialog('<h2>¿Empezar un nuevo intento?</h2><p>Se reemplazarán las respuestas de este cuadernillo. Sus otras pruebas se conservan.</p>'+btn('Nuevo intento','closeDlg();replaceBook(currentBook,null);render()')+btn('Cancelar','closeDlg()','','secondary'))}
-async function removeBook(){if(!confirm('¿Quitar la copia de este PDF del navegador? Se conservarán sus marcas y resultados.'))return;try{await bookStore('del',currentBook)}catch{if(st.installed?.[currentBook])return toast('No se pudo retirar la copia. Intente de nuevo.')}dropCache(currentBook);if(st.installed)delete st.installed[currentBook];save();nav('exam')}
 function pauseBook(){
  if(route!=='bookQuiz')return;let x=booksState(currentBook);if(!x?.since)return;
  let delta=sec(x);x.spent+=delta;x.left=Math.max(0,x.left-delta);x.since=0;save()
@@ -158,17 +213,19 @@ function bookletText(s){
 }
 function bookCase(q,book){
  let s=bookletText(q.caseText);
- if(book.code==='13c'&&q.num>=49&&q.num<=51)s+='<img class="cartoon" alt="Caricatura de lectura crítica descrita en el caso" src="'+book.cartoon+'">';
+ if(book.code.startsWith('14'))s=tables14(s);
+ if(q.pic||book.cartoon&&q.num>=49&&q.num<=51)s+=showIllustration(q.pic||book.cartoon,q.num<52?'Caricatura del caso':'Gráfica del caso');
  if(book.code==='13c'&&q.num>=67&&q.num<=69)s=s.replace(/Sede Total Presencial Virtual Mixta A (\d+ \d+ \d+ \d+) B (\d+ \d+ \d+ \d+) C (\d+ \d+ \d+ \d+)/,(_,a,b,c)=>'<div class="tableWrap"><table><thead><tr><th>Sede</th><th>Total</th><th>Presencial</th><th>Virtual</th><th>Mixta</th></tr></thead><tbody>'+[a,b,c].map((v,i)=>'<tr><th>'+'ABC'[i]+'</th><td>'+v.split(' ').join('</td><td>')+'</td></tr>').join('')+'</tbody></table></div>');
  return s
 }
 function bookWhy(q,k,answer){
  let s=bookletText(q.why).replace(/^Justificación(?: analítica)?:\s*/i,'');
- if(k==='13c'){
+ if(catalog[k]===140){
  // Las nueve expresiones del PDF que son imágenes se presentan en texto legible.
  const math={68:['98/250 × 100 = 39,2 % · 97/250 × 100 = 38,8 % · 55/250 × 100 = 22 %','(45 + 35 + 40) / 3 = 40 %'],69:['A = 36/80 = 45 % · B = 42/120 = 35 % · C = 20/50 = 40 %'],70:['(40 × 20 + 100 × 6 + 60 × 15) / 200 = 11,5','(20 + 6 + 15) / 3 ≈ 13,67'],71:['(20 + 6 + 15) / 3 ≈ 13,67'],72:['70 − 50 = 20 puntos porcentuales','(70 − 50) / 50 × 100 = 40 %','6/80 × 100 = 7,5 %']};
- let ix=0;if(math[q.num])s=s.replace(/:/g,()=>{let expr=math[q.num][ix++];return expr?': <span class="formula">'+expr+'</span>':':'});
- s=s.replace(/(?:Distractor )?\b([ABC])\s*[-—–]\s*(?=Distractor|[Ii]nsuficiencia|[Aa]cción|[Pp]rocedimiento|[Ee]rror|[Oo]misión)/g,(_,v)=>'<br><br><strong class="'+(v===answer?'wrong':'')+'">Opción '+v+(v===answer?' · Su elección':'')+'</strong> — ');
+ let ix=0;if(!q.ready&&math[q.num])s=s.replace(/:/g,()=>{let expr=math[q.num][ix++];return expr?': <span class="formula">'+expr+'</span>':':'});
+ if(k.startsWith('14'))s=tables14(s).replace('TIPIFICACIÓN DE DISTRACTORES','<br><br><strong>Análisis de las otras opciones</strong>').replace(/■\s*(?=[ABC]\s*[.\-—–])/g,'').replace(/■/g,'<br>• ');
+ s=s.replace(/(?:Distractor )?\b([ABC])\s*[-—–.]\s*(?=Distractor|[Ii]nsuficiencia|[Aa]cción|[Pp]rocedimiento|[Ee]rror|[Oo]misión)/g,(_,v)=>'<br><br><strong class="'+(v===answer?'wrong':'')+'">Opción '+v+(v===answer?' · Su elección':'')+'</strong> — ');
  if(q.num===6)s=s.replace(/aprender; a$/,'aprender […]');
  }else{
  s=s.replace(/(La opción |La alternativa )([ABC])\b/g,(_,intro,v)=>(v===q.key?'':'<br><br>')+'<strong class="'+(v===answer&&v!==q.key?'wrong':'')+'">'+intro+v+'</strong>')
@@ -177,23 +234,22 @@ function bookWhy(q,k,answer){
 }
 function bookQuiz(){
  let k=currentBook,x=booksState(k),book=bookCache[k],i=x.i,q=book.questions[i-1],qs=filteredBook(),j=qs.findIndex(v=>v.num===i),a=x.ans[i],n=Object.keys(x.ans).length,total=book.questions.length,correct=q.key===a,check=x.end||x.mode==='study'&&a;
- const link=(p,t)=>'<a target="_blank" rel="noopener" class="sub" href="'+book.url+'#page='+p+'">'+t+' · pág. '+p+' ↗</a>';
  const controls='<div class="between wrap bookActions">'+(j>0?btn('Anterior','bookJump('+qs[j-1].num+')','back','secondary'):'')+(!x.end?btn(x.flags[i]?'Desmarcar':'Marcar','bookMark()','flag',x.flags[i]?'':'secondary'):'')+(j+1<qs.length?btn('Siguiente','bookJump('+qs[j+1].num+')','arrow'):x.end?go('Ver resultados','bookStart','q',''):btn('Calificar','askBookEnd()','ok'))+'</div>';
  const map=qs.map(v=>{let y=x.ans[v.num],seen=x.end||x.mode==='study'&&y;return '<button aria-label="Pregunta '+v.num+'" class="'+(v.num===i?'current ':'')+(x.flags[v.num]?'flag ':'')+(seen?(y===v.key?'success':y?'wrong':'missed'):y?'success':'')+'" onclick="bookJump('+v.num+')">'+v.num+'</button>'}).join('');
  const options=q.opts.map((v,j)=>{let key='ABC'[j];return '<button class="opt '+(check?(key===q.key?'success':a===key?'wrong':''):key===a?'chosen':'')+'" '+(check?'disabled':'onclick="bookAnswer(\''+key+'\')"')+'><b>'+key+'</b><span>'+bookletText(v)+(key===a?' <strong>· Su elección</strong>':'')+(check&&key===q.key?' <strong>✓</strong>':'')+'</span></button>'}).join('');
- const feedback=check?'<div class="stack split" id="bfeedback"><div class="notice '+(correct?'success':'')+'"><strong>'+(correct?'Correcta':!a?'Omitida':'Incorrecta')+'</strong> · Clave del cuadernillo <b>'+q.key+'</b></div><section class="note"><strong>Comentario de Doces</strong><p>'+esc(q.note)+'</p></section><section class="stack"><div class="between wrap"><h3>Justificación del Profe Curioso</h3>'+link(q.guide,'Consultar PDF')+'</div><p class="fromBook">'+bookWhy(q,k,a)+'</p></section></div>':'';
- return '<article class="quiz stack"><div class="card stack"><div class="between wrap"><strong>'+bookName(k)+'</strong>'+(x.end?go('Resultados','bookStart','q','secondary'):'<span id="bclock" class="timer">'+bookTime(x)+'</span>'+go('Pausar','bookStart','pause','secondary'))+'</div><div><div class="between"><b>Pregunta '+i+' de '+total+'</b><small>'+(x.end?'Revisión '+(j+1)+' / '+qs.length:n+' respondidas')+'</small></div>'+meter(x.end?100*(j+1)/qs.length:100*n/total)+'</div><details><summary>Hoja de respuestas · '+Object.values(x.flags).filter(Boolean).length+' marcadas</summary><div class="palette">'+map+'</div></details></div><div class="card stack"><div class="between wrap">'+pill('Situación '+(q.group+1)) +link(q.page,'Enunciado')+'</div><details class="case" open><summary>Leer la situación</summary><div>'+bookCase(q,book)+'</div></details><h3>'+bookletText(q.ask)+'</h3>'+options +feedback+controls+(x.end?'<small>Repaso · '+esc(q.topic)+'</small>':btn('Entregar ahora','askBookEnd()','','plain'))+'</div></article>'
+ const feedback=check?'<div class="stack split" id="bfeedback"><div class="notice '+(correct?'success':'')+'"><strong>'+(correct?'Correcta':!a?'Omitida':'Incorrecta')+'</strong> · Respuesta <b>'+q.key+'</b><p>'+esc(q.opts['ABC'.indexOf(q.key)])+'</p></div>'+(q.note?'<section class="note"><strong>'+(k.startsWith('14')?'Competencia evaluada':'Para repasar')+'</strong><p>'+esc(q.note)+'</p></section>':'')+'<section class="stack"><h3>Justificación</h3><div class="fromBook">'+bookWhy(q,k,a)+'</div>'+showIllustration(q.solutionPic,'Gráfica de la solución')+'</section></div>':'';
+ return '<article class="quiz stack"><div class="card stack"><div class="between wrap"><strong>'+bookName(k)+'</strong>'+(x.end?go('Resultados','bookStart','q','secondary'):'<span id="bclock" class="timer">'+bookTime(x)+'</span>'+go('Pausar','bookStart','pause','secondary'))+'</div><div><div class="between"><b>Pregunta '+i+' de '+total+'</b><small>'+(x.end?'Revisión '+(j+1)+' / '+qs.length:n+' respondidas')+'</small></div>'+meter(x.end?100*(j+1)/qs.length:100*n/total)+'</div><details><summary>Hoja de respuestas · '+Object.values(x.flags).filter(Boolean).length+' marcadas</summary><div class="palette">'+map+'</div></details></div><div class="card stack"><div class="between wrap">'+pill('Situación '+(q.group+1)) +'<small>'+bookName(k)+'</small>'+'</div><details class="case" open><summary>Leer la situación</summary><div>'+bookCase(q,book)+'</div></details><h3>'+bookletText(q.ask)+'</h3>'+options +feedback+controls+(x.end?'<small>Repaso · '+esc(q.topic)+'</small>':btn('Entregar ahora','askBookEnd()','','plain'))+'</div></article>'
 }
 
 
 function trapReport(k,x){
- if(k!=='13c')return '';
+ if(catalog[k]!==140)return '';
  const labels=['Insuficiencia técnica','Acción descontextualizada','Procedimiento administrativo secundario'];
  const help=['Revise si la estrategia atiende todas las condiciones y cómo comprobaría su efecto.','Identifique qué necesidad, población o momento concreto deja de atender la respuesta.','Distinga una actuación directa de una gestión que solo la acompaña o viene después.'];
  const counts=[[],[],[]];
  for(let q of bookCache[k].questions){
   if(!x.ans[q.num]||x.ans[q.num]===q.key)continue;
-  for(let part of q.why.matchAll(/(?:Distractor )?\b([ABC])\s*[-—–]\s*(?:Distractor por )?(insuficiencia técnica|acción descontextualizada|procedimiento administrativo secundario)/gi)){
+  for(let part of q.why.matchAll(/(?:Distractor )?\b([ABC])\s*[-—–.]\s*(?:Distractor por )?(insuficiencia técnica|acción descontextualizada|procedimiento administrativo secundario)/gi)){
    if(x.ans[q.num]===part[1]){
     let j=labels.findIndex(l=>l.toLowerCase()===part[2].toLowerCase());
     if(j>=0)counts[j].push(q.num);break

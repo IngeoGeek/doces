@@ -21,19 +21,11 @@ El simulacro de referencia toma como modelo los cuadernillos 14 del Profe Curios
 
 ## Material propio y de consulta
 
-En **Simulacro → Mis simulacros → Importar mis PDF** seleccione las copias originales. Los documentos se procesan en el navegador. La web pública contiene índices de lectura y comentarios de estudio propios. El texto de las preguntas, las opciones, las claves, las justificaciones y la caricatura se obtienen del PDF local.
+Los cinco simulacros se presentan como preguntas interactivas con tres opciones, explicación y calificación automática. Las ediciones 14 de Ciencias y Matemáticas tienen 140 preguntas cada una, igual que la edición 13 de Ciencias. Las pruebas 8 tienen 46 cada una. Las 512 posiciones incluyen las 98 preguntas comunes a las dos especialidades del 14.
 
-| Cuadernillo | Situaciones | Preguntas | Tiempo |
-|---|---:|---:|---:|
-| 13 · Ciencias Naturales y Educación Ambiental | 41 | 140 | 5 horas |
-| 8 · Ciencias Naturales y Educación Ambiental | 10 | 46 | 2 horas |
-| 8 · Matemáticas | 10 | 46 | 2 horas |
+La copia personal autónoma incluye los cinco simulacros y los audios. En una instalación web nueva, active el banco una vez con el JSON personal desde Simulacro. Las preguntas se guardan en el navegador y se conservan los intentos de las versiones anteriores. El JSON de contenido es distinto de la copia de progreso de Más. No se necesitan PDF. El repositorio público no incluye los materiales privados.
 
-Las 232 preguntas son adicionales al banco. Los PDF 8 y 13 se pueden importar juntos. Están probadas las versiones legibles de 27 y 126 páginas respectivamente. Se conservan en IndexedDB en este dispositivo hasta que se use «Quitar PDF» o se borren los datos del sitio. Copias impresas de nuevo, con contraseña, escaneadas o de otra edición pueden no reconocerse. En otros dispositivos se deben elegir de nuevo. Las marcas y los archivos de estos cuadernillos quedan fuera del JSON del banco.
-
-En práctica cada respuesta se fija y se explica en el momento. En simulacro se puede cambiar antes de entregar y la prueba se califica al agotar el tiempo. Se guarda el último intento por documento. La calificación es aciertos sobre el total, sin penalización adicional. La edición 13 presenta resultados por componente y clasifica los distractores elegidos según las justificaciones. Las ediciones 8 presentan resultados por situación. Se pueden revisar solo fallos y omitidas o preguntas marcadas.
-
-En la pregunta 6 de la edición 13 la explicación de C queda cortada en el archivo. Se señala con puntos suspensivos y se añade una orientación separada. Las fórmulas gráficas de las justificaciones 68 a 72 se muestran en formato de texto. En las pruebas 14 se conserva la hoja con clave y enlaces al PDF de cada área. Ábralas de una en una.
+Las pruebas de 140 preguntas se califican por componente y analizan los tipos de distractores elegidos. Las de 46 preguntas se califican por situación. Las omitidas cuentan en el denominador. Se puede revisar una respuesta o solo los errores. En la pregunta 6 de la edición 13 el texto de origen termina de forma incompleta y se ofrece un comentario adicional.
 
 Se consultaron como referentes el material del curso, los simulacros 8, 13 y 14, los DBA, la Guía 49, el Manual de Funciones de 2022 y los estándares del MEN. Las referencias enlazadas están en Estudiar. Los cuadernillos y el contenido privado del curso no se redistribuyen.
 

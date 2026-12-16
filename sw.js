@@ -1,4 +1,4 @@
-const cacheName='doces-shell-202',files=['./','./index.html','./bank.js','./layouts.js','./notes.js','./reader.js','./app.js?v=2','./pdf.js?v=2','./style.css?v=2','./manifest.webmanifest','./icon192.png','./icon512.png'];
+const cacheName='doces-shell-303',files=['./','./index.html','./bank.js','./layouts.js','./notes.js','./reader.js?v=3','./app.js?v=3','./style.css?v=3','./manifest.webmanifest','./icon192.png','./icon512.png'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(cacheName).then(c=>c.addAll(files)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil((async()=>{for(const name of await caches.keys())if(name.startsWith('doces-shell-')&&name!==cacheName)await caches.delete(name);await self.clients.claim()})()));
 self.addEventListener('fetch',e=>{
